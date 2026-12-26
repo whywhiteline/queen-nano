@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="color-scheme" content="dark">
+<title>Queen</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="brand">Queen</div>
+    <div id="status" class="status" role="status">перевірка…</div>
+    <button id="clear" class="ghost" type="button">Очистити</button>
+  </header>
+
+  <div class="models" role="radiogroup" aria-label="Модель">
+    <button type="button" class="model active" role="radio" aria-checked="true">
+      <strong>Queen Nano</strong><small>Працює зараз</small>
+    </button>
+    <button type="button" class="model" role="radio" aria-checked="false" disabled>
+      <strong>Queen FreeDom</strong><small>Servers for this model are currently offline.</small>
+    </button>
+    <button type="button" class="model" role="radio" aria-checked="false" disabled>
+      <strong>Queen Aura</strong><small>Servers for this model are currently offline.</small>
+    </button>
+  </div>
+
+  <main id="log" aria-live="polite">
+    <div id="empty"><h1>Чим вам допомогти?</h1><p>Queen може помилятися. Перевіряйте важливу інформацію.</p><p>Сервер слабкий: відповідь може з'являтися кілька хвилин.</p></div>
+  </main>
+
+  <div id="error" class="error" role="alert" hidden></div>
+
+  <form id="form">
+    <textarea id="input" rows="1" maxlength="1500" placeholder="Повідомлення…" aria-label="Повідомлення"></textarea>
+    <button id="send" type="submit">Надіслати</button>
+  </form>
+
+  <a class="legal" href="licenses.html" target="_blank">Ліцензії</a>
+
+  <dialog id="auth">
+    <form method="dialog">
+      <h2>Код доступу</h2>
+      <p>Його видає власник сервера.</p>
+      <input id="code" type="password" autocomplete="current-password" aria-label="Код доступу" required>
+      <button type="submit">Зберегти</button>
+    </form>
+  </dialog>
+</div>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
