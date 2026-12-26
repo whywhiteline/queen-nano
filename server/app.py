@@ -117,15 +117,6 @@ def build_messages(data) -> list[dict]:
 
 # Питання про особу вирішує сервер: маленька модель тут може відповісти не те.
 # Базову модель у чаті не називаємо, але й не заперечуємо: вона вказана на сторінці «Ліцензії».
-WHO = re.compile(r"^\W*(а\s+)?(хто ти|ти хто|хто ви|кто ты|ты кто|кто вы|who are you)(\s+(такий|така|такой|такая))?\W*$")
-BASE = re.compile(r"на (якій|какой) (ти )?модел|на (базі|основі|базе|основе) (якої|чого|какой|чего)|"
-                  r"(яка|какая) ти модель|какая ты модель|what (ai )?model are you|which model (are you|powers you|do you use)|"
-                  r"(ти|ты|you)\b.{0,30}(qwen|квен|alibaba|алібаба|алибаба)|(qwen|квен)\b.{0,15}\b(ти|ты|you)\b")
-ANSWERS = {
-    "uk": ("Я Queen Nano від Beysell.", "Я Queen Nano від Beysell. Відомості про базову модель наведено на сторінці «Ліцензії»."),
-    "ru": ("Я Queen Nano от Beysell.", "Я Queen Nano от Beysell. Сведения о базовой модели указаны на странице «Лицензии»."),
-    "en": ("I'm Queen Nano by Beysell.", "I'm Queen Nano by Beysell. Information about the base model is on the Licenses page."),
-}
 
 
 def identity_answer(text: str) -> str | None:
