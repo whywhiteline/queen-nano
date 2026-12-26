@@ -296,9 +296,6 @@ async def chat(request: Request):
     except ValueError as e:     # JSONDecodeError теж ValueError
         msg = "Некоректний JSON." if isinstance(e, (json.JSONDecodeError, UnicodeDecodeError)) else str(e)
         return fail(400, msg)
-    if answer := identity_answer(messages[-1]["content"]):
-        done = sse({"t": answer}) + sse({"done": True, "finish": "stop"})
-        return StreamingResponse(iter([done]), media_type="text/event-stream")
     if active >= PARALLEL + MAX_QUEUE:
         return fail(503, "Черга заповнена. Спробуйте за хвилину.")
     return StreamingResponse(generate(messages), media_type="text/event-stream",
