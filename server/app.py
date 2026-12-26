@@ -12,8 +12,8 @@ from pathlib import Path
 
 import httpx
 from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
-from fastapi.staticfiles import StaticFiles
 
 HERE = Path(__file__).parent
 
@@ -23,13 +23,14 @@ def env_int(name: str, default: int) -> int:
 
 
 LLAMA_URL = os.environ.get("LLAMA_URL", "http://127.0.0.1:8719")
-ACCESS_CODE = os.environ.get("ACCESS_CODE", "")
-ALLOW_ANONYMOUS = os.environ.get("ALLOW_ANONYMOUS", "0") == "1"
+ACCESS_CODE = ""             # вхід без коду
+ALLOW_ANONYMOUS = True
+SITE = "https://queenai.pages.dev"
 PARALLEL = env_int("PARALLEL", 2)          # стільки ж, скільки --parallel у llama-server
 MAX_QUEUE = env_int("MAX_QUEUE", 8)
 QUEUE_TIMEOUT = env_int("QUEUE_TIMEOUT", 120)
 RATE_PER_MIN = env_int("RATE_PER_MIN", 10)
-MAX_TOKENS = env_int("MAX_TOKENS", 1024)
+MAX_TOKENS = 400             # довші відповіді (код)
 MAX_MESSAGE_CHARS = env_int("MAX_MESSAGE_CHARS", 4000)
 MAX_HISTORY_CHARS = env_int("MAX_HISTORY_CHARS", 9000)
 MAX_BODY = 128 * 1024
@@ -191,6 +192,7 @@ async def lifespan(_app):
 
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+app.add_middleware(CORSMiddleware, allow_origins=[SITE], allow_methods=["GET", "POST"], allow_headers=["Content-Type"])
 async def generate(messages: list[dict]):
     global active
     active += 1
@@ -312,15 +314,7 @@ async def chat(request: Request):
                              headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
 
-# На Render один сервіс віддає і сайт, і API
-WEB_DIR = os.environ.get("WEB_DIR")
-if WEB_DIR:
-    @app.middleware("http")
-    async def security_headers(request: Request, call_next):
-        response = await call_next(request)
-        response.headers["Content-Security-Policy"] = "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Referrer-Policy"] = "no-referrer"
-        return response
-
-    app.mount("/", StaticFiles(directory=WEB_DIR, html=True))
+# Стару сторінку прибрано: сайт живе на Cloudflare Pages
+@app.get("/")
+async def root():
+    return fail(404, "Not found")
