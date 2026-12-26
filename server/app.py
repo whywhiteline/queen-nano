@@ -15,6 +15,8 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 
+import quota
+
 HERE = Path(__file__).parent
 
 
@@ -183,13 +185,27 @@ async def lifespan(_app):
 
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
-app.add_middleware(CORSMiddleware, allow_origins=[SITE], allow_methods=["GET", "POST"], allow_headers=["Content-Type"])
-async def generate(messages: list[dict]):
+app.add_middleware(CORSMiddleware, allow_origins=[SITE], allow_methods=["GET", "POST"], allow_headers=["Content-Type", "Authorization"])
+if not quota.ENABLED:
+    log.warning("FIREBASE_SERVICE_ACCOUNT не задано: вхід і ліміти ВИМКНЕНІ")
+
+
+async def signed_in(request: Request):
+    """(uid, None) або (None, відповідь з помилкою)."""
+    try:
+        uid = await quota.verify(request.headers.get("authorization", ""))
+    except quota.Unavailable:
+        return None, fail(503, "Перевірка входу тимчасово недоступна.")
+    return (uid, None) if uid else (None, fail(401, "Увійдіть через Google."))
+
+
+async def generate(messages: list[dict], ticket=None):
     global active
     active += 1
     started = time.monotonic()
     acquired = False
     outcome = "cancelled"
+    produced, settled = 0, False
     try:
         while not acquired:     # чекаємо на вільний слот, не даючи з'єднанню «заснути»
             try:
@@ -202,7 +218,7 @@ async def generate(messages: list[dict]):
                     return
                 yield ": waiting\n\n"
         body = {
-            "messages": messages, "stream": True, "max_tokens": MAX_TOKENS,
+            "messages": messages, "stream": True, "max_tokens": ticket.max_tokens if ticket else MAX_TOKENS,
             "temperature": 0.4, "top_p": 0.9, "repeat_penalty": 1.05, "cache_prompt": True,
             "chat_template_kwargs": {"enable_thinking": False},
         }
@@ -231,11 +247,17 @@ async def generate(messages: list[dict]):
                         finish = choice.get("finish_reason") or finish
                         text = choice.get("delta", {}).get("content")
                         if text:
+                            produced += 1     # llama-server шле один токен на подію
                             yield sse({"t": text})
         if finish is None:
             raise RuntimeError("stream ended early")
         outcome = finish
-        yield sse({"done": True, "finish": finish,
+        usage = None
+        if ticket:
+            produced = max(produced, timings.get("predicted_n") or 0)
+            settled = True
+            usage = await asyncio.shield(quota.settle(ticket, ticket.input + produced))
+        yield sse({"done": True, "finish": finish, "quota": usage,
                    "tokens": timings.get("predicted_n"),
                    "tokens_per_second": round(timings.get("predicted_per_second") or 0, 1)})
     except httpx.ConnectError:
@@ -250,6 +272,9 @@ async def generate(messages: list[dict]):
         active -= 1
         if acquired:
             slots.release()
+        if ticket and not settled:
+            # збій без жодного токена не коштує нічого; «Стоп» коштує вже зроблене
+            quota.settle(ticket, ticket.input + produced if produced or outcome == "cancelled" else 0)
         # тексти розмов у лог не пишемо
         log.info("chat outcome=%s seconds=%.1f active=%d", outcome, time.monotonic() - started, active)
 
@@ -263,6 +288,19 @@ async def health():
     except httpx.HTTPError:
         state = "offline"
     return JSONResponse({"status": state, "model": "Queen Nano"}, status_code=200 if state == "ok" else 503)
+
+
+@app.get("/api/quota")
+async def my_quota(request: Request):
+    if not quota.ENABLED:
+        return fail(404, "Ліміти вимкнені.")
+    uid, denied = await signed_in(request)
+    if denied:
+        return denied
+    try:
+        return JSONResponse(await quota.status(uid), headers={"Cache-Control": "no-store"})
+    except quota.Unavailable:
+        return fail(503, "Ліміти тимчасово недоступні.")
 
 
 @app.get("/api/info")
@@ -283,8 +321,14 @@ async def info(request: Request):
 async def chat(request: Request):
     if denied := authorize(request):
         return denied
-    ip = request.client.host if request.client else "?"
-    if over_limit(hits, ip, RATE_PER_MIN):
+    uid = None
+    if quota.ENABLED:
+        uid, denied = await signed_in(request)
+        if denied:
+            return denied
+    # з входом рахуємо за акаунтом: IP із заголовків легко підробити
+    key = uid or (request.client.host if request.client else "?")
+    if over_limit(hits, key, RATE_PER_MIN):
         return fail(429, "Забагато запитів. Зачекайте хвилину.")
     raw = b""
     async for part in request.stream():
@@ -298,7 +342,16 @@ async def chat(request: Request):
         return fail(400, msg)
     if active >= PARALLEL + MAX_QUEUE:
         return fail(503, "Черга заповнена. Спробуйте за хвилину.")
-    return StreamingResponse(generate(messages), media_type="text/event-stream",
+    ticket = None
+    if uid:
+        try:
+            ticket, usage = await quota.reserve(uid, messages[-1]["content"], MAX_TOKENS)
+        except quota.Unavailable:     # без лічильника не генеруємо
+            return fail(503, "Ліміти тимчасово недоступні.")
+        if not ticket:
+            return JSONResponse({"error": "Ліміт токенів вичерпано. Зачекайте на оновлення.", **usage},
+                                status_code=429)
+    return StreamingResponse(generate(messages, ticket), media_type="text/event-stream",
                              headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
 
