@@ -179,7 +179,10 @@ async def warmup():
 @asynccontextmanager
 async def lifespan(_app):
     task = asyncio.create_task(warmup()) if os.environ.get("WARMUP") == "1" else None
+    # перейменувати старі документи quota на пошти (один раз переносить, далі нічого не робить)
+    migration = asyncio.create_task(quota.migrate())
     yield
+    migration.cancel()
     if task:
         task.cancel()
 
