@@ -32,7 +32,8 @@ if ENABLED:     # зіпсований ключ зупиняє запуск, а 
     _info = json.loads(_raw)
     PROJECT = _info["project_id"]
     _creds = service_account.Credentials.from_service_account_info(
-        _info, scopes=["https://www.googleapis.com/auth/datastore"])
+        _info, scopes=["https://www.googleapis.com/auth/datastore",
+                       "https://www.googleapis.com/auth/identitytoolkit"])
 
 _certs: dict = {}
 _certs_until = 0.0
@@ -135,6 +136,53 @@ async def _change(uid: str, fn):
     except (httpx.HTTPError, KeyError, ValueError) as e:
         raise Unavailable("firestore") from e
     raise Unavailable("conflict")
+
+
+async def migrate() -> int:
+    """Перейменовує старі документи quota/<uid> на quota/<пошта>. Безпечно запускати повторно."""
+    if not ENABLED:
+        return 0
+    base = f"projects/{PROJECT}/databases/(default)/documents"
+    api = "https://firestore.googleapis.com/v1/"
+    moved = 0
+    try:
+        async with _client() as c:
+            old, page = {}, None
+            while True:
+                r = await c.get(f"{api}{base}/quota", headers=await _headers(),
+                                params={"pageSize": 300, **({"pageToken": page} if page else {})})
+                r.raise_for_status()
+                for doc in r.json().get("documents", []):
+                    key = doc["name"].rsplit("/", 1)[1]
+                    if "@" not in key:
+                        old[key] = doc
+                page = r.json().get("nextPageToken")
+                if not page:
+                    break
+            uids = list(old)
+            for i in range(0, len(uids), 100):
+                r = await c.post(f"https://identitytoolkit.googleapis.com/v1/projects/{PROJECT}/accounts:lookup",
+                                 headers=await _headers(), json={"localId": uids[i:i + 100]})
+                r.raise_for_status()
+                for u in r.json().get("users", []):
+                    email = (u.get("email") or "").lower()
+                    doc = old.get(u.get("localId"))
+                    if not (doc and u.get("emailVerified") and "@" in email and "/" not in email):
+                        continue
+                    drop = {"delete": doc["name"]}
+                    create = {"update": {"name": f"{base}/quota/{email}", "fields": doc.get("fields", {})},
+                              "currentDocument": {"exists": False}}
+                    # створення і видалення проходять разом або ніяк
+                    w = await c.post(f"{api}{base}:commit", headers=await _headers(),
+                                     json={"writes": [create, drop]})
+                    if w.status_code == 409:      # документ із поштою вже є, він новіший
+                        w = await c.post(f"{api}{base}:commit", headers=await _headers(), json={"writes": [drop]})
+                    w.raise_for_status()
+                    moved += 1
+    except Exception as e:      # міграція ніколи не повинна валити сервер
+        log.error("quota migration failed: %s", e)
+    log.warning("quota migration: %d documents renamed", moved)
+    return moved
 
 
 def public(used: int, reset_at: int) -> dict:
