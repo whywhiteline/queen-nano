@@ -73,7 +73,7 @@ async def _get_certs() -> dict:
 
 
 async def verify(authorization: str) -> str | None:
-    """Повертає uid або None. Приймає лише вхід через Google."""
+    """Повертає ключ лічильника (пошту, інакше uid) або None. Приймає лише вхід через Google."""
     if not authorization.startswith("Bearer "):
         return None
     certs = await _get_certs()
@@ -86,7 +86,13 @@ async def verify(authorization: str) -> str | None:
             return None
     except Exception:       # підроблений, прострочений або чужий токен
         return None
-    return uid if isinstance(uid, str) and 0 < len(uid) <= 128 else None
+    if not (isinstance(uid, str) and 0 < len(uid) <= 128):
+        return None
+    # у консолі Firestore документ quota називається поштою, а не випадковими літерами
+    email = claims.get("email")
+    if claims.get("email_verified") is True and isinstance(email, str) and "@" in email and "/" not in email:
+        return email.lower()
+    return uid
 
 
 async def _headers() -> dict:
